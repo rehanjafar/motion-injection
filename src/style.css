@@ -470,3 +470,5 @@ dialog[open] { animation: rise .18s ease-out; }
 #bus-service { font-size:12px; width:100%; }
 #find-bus-services { margin:10px 0; }
 #add-current-stop { margin:8px 0; }
+
+.route-stops { max-height: 360px; overflow-y: auto; padding-right: 4px; }

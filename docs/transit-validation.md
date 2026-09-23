@@ -8,6 +8,7 @@
 - Isolated renderer checks passed for schedule/cancel, timing drafts across heartbeats, fixed/route tabs, held-route return and car/walking/both bus modes. Fake phones only; external requests blocked.
 - Live pedestrian check: Toronto Union Station to City Hall, 91 points / ~1,193 metres on the pedestrian service.
 - Live mapped-bus check: TTC 19 Bay northbound to Dupont, 213 points / ~4,321 metres, 22 route stops. One earlier provider request was busy; a later explicit retry succeeded. Availability is not guaranteed.
+- Packaged app check passed with one detected USB phone, both bundled runtimes, six live search results, a 116-point car route, 145 bus-stop icons and a 310-point pedestrian route. It exercised timing configuration and rejected a past schedule before device access. The first bus-stop request was busy; the next run succeeded. No phone location commands were sent.
 - New movement behaviors use automated fake-adapter tests. The previous physical iPhone result below is not a new hardware test of 0.3.0.
 
 ## Version 0.2.1 — September 23, 2026

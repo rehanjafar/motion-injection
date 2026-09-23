@@ -177,6 +177,7 @@ try {
   // Only configure the route; this IPC cannot change a phone or arm a timer.
   const configured=await page.evaluate(async()=>{const p=await window.ghost.getRoute();p.waypoints[0].dwellSeconds=15;p.waypoints[0].speedKmh=6;return window.ghost.configureRoute({routeId:p.id,stops:p.waypoints});});
   assert.equal(configured.waypoints[0].dwellSeconds,15);assert.equal(configured.waypoints[0].speedKmh,6);
+  assert.match(await page.locator('#route-play').textContent(),/6 km\/h/);
   await page.locator('.schedule-card summary').click();
   await page.locator('#departure-time').fill('2026-01-01T12:30');
   const rejected=await page.evaluate(async()=>{try{const p=await window.ghost.getRoute();await window.ghost.scheduleRoute({routeId:p.id,deviceId:'no-phone',startAt:'2020-01-01T00:00:00Z'});return false;}catch(e){return e.message.includes('future');}});

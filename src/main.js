@@ -380,6 +380,17 @@ function drawRoute() {
     routeMarkers.push(L.marker(latlng, { interactive: false, icon: L.divIcon({ className: 'route-stop-marker', html: `<span>${index + 1}</span>`, iconSize: [26, 26], iconAnchor: [13, 13] }) }).addTo(map));
   });
 }
+function draftDuration() {
+  if(!routePlan)return 0;
+  const distances=routePlan.stopDistances || [0,routePlan.distanceMeters];
+  let seconds=0,kmh=(state.preferences.speedMph || 45)*1.609344;
+  for(let i=0;i<distances.length-1;i++) {
+    const stop=routeStops[i];if(stop?.speedKmh!=null)kmh=stop.speedKmh;
+    if(!(kmh>=1 && kmh<=160) || (stop?.dwellSeconds || 0)<0)return NaN;
+    seconds+=(stop?.dwellSeconds || 0)+(distances[i+1]-distances[i])/(kmh/3.6);
+  }
+  return seconds;
+}
 function renderRoute() {
   const speedMph = state.route?.speedMph || state.preferences.speedMph || 45;
   const speedKmh = Math.round(speedMph * 1.609344);
@@ -424,18 +435,21 @@ function renderRoute() {
       const waiting=input.dataset.stopWait!==undefined,index=Number(waiting?input.dataset.stopWait:input.dataset.stopSpeed);
       routeStops[index][waiting?'dwellSeconds':'speedKmh']=!waiting && input.value===''?null:Number(input.value);
       input.setCustomValidity(input.value==='' && waiting?'Enter a wait in seconds.':'');
+      renderRoute();
     };});
   }
   document.querySelectorAll('[data-remove-stop], [data-stop-wait], [data-stop-speed]').forEach(el=>el.disabled=busy);
   const matching=Boolean(routePlan && route?.id===routePlan.id);
   const displayed=matching?route:null;
+  const initialKmh=routeStops[0]?.speedKmh ?? Math.round((state.preferences.speedMph || 45)*1.609344);
+  const estimate=draftDuration();
   $('#route-summary').hidden = !routePlan;
-  if (routePlan) setContent('#route-summary', `<div><strong>${(routePlan.distanceMeters / 1000).toFixed(2)} km · ${esc(modeLabels[routePlan.mode] || 'Car')}</strong><span>${esc(routePlan.service?.label || 'Planned route')}</span></div><progress aria-label="Route progress" max="${routePlan.distanceMeters}" value="${displayed?.traveledMeters || 0}"></progress><p>${displayed?.status === 'completed' ? 'Arrived at destination' : `${routeTime(displayed?.remainingSeconds ?? routePlan.distanceMeters / (speedMph * 1609.344 / 3600))} ${displayed ? 'remaining' : 'travel time, before stop waits'}`}</p>`);
+  if (routePlan) setContent('#route-summary', `<div><strong>${(routePlan.distanceMeters / 1000).toFixed(2)} km · ${esc(modeLabels[routePlan.mode] || 'Car')}</strong><span>${esc(routePlan.service?.label || 'Planned route')}</span></div><progress aria-label="Route progress" max="${routePlan.distanceMeters}" value="${displayed?.traveledMeters || 0}"></progress><p>${displayed?.status === 'completed' ? 'Arrived at destination' : `${Number.isFinite(displayed?.remainingSeconds ?? estimate)?routeTime(displayed?.remainingSeconds ?? estimate):'Check stop timings'} ${displayed ? 'remaining' : 'including stop waits'}`}</p>`);
   const device = state.devices.find(d => d.id === selectedDeviceId);
   const otherSession = state.session && state.session.deviceId !== selectedDeviceId;
   const running = displayed?.status === 'running', paused = ['paused','parked'].includes(displayed?.status);
   $('#route-play').disabled = busy || (!running && (!routePlan || !device || otherSession || !['ready','setup-required'].includes(device.state)));
-  $('#route-play').textContent = busy ? 'Working…' : running ? 'Pause route' : paused ? 'Resume route · ' + speedKmh + ' km/h' : active && !matching ? 'Start planned route instead' : displayed?.status==='completed' ? 'Restart route' : 'Start route · ' + speedKmh + ' km/h';
+  $('#route-play').textContent = busy ? 'Working…' : running ? 'Pause route' : paused ? 'Resume route · ' + speedKmh + ' km/h' : active && !matching ? 'Start planned route instead' : displayed?.status==='completed' ? 'Restart route' : 'Start route · ' + initialKmh + ' km/h';
   $('#route-hint').textContent = matching ? route.message : otherSession ? 'Restore the current session before switching phones.' : !routePlan ? 'Choose a travel mode and plan your route.' : 'Start moves your phone to the first stop. Edits apply when starting or scheduling, not to a running route.';
   $('#schedule-route').disabled=busy || !routePlan || device?.state!=='ready' || Boolean(otherSession);
   $('#active-journey').hidden=!active;
