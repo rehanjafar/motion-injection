@@ -18,6 +18,7 @@ const executablePath = process.env.GHOST_SMOKE_EXECUTABLE || electronPath;
 const args = [...(process.env.GHOST_SMOKE_EXECUTABLE ? [] : [root]), `--user-data-dir=${userData}`];
 const application = await _electron.launch({ executablePath, args, cwd: root, env, timeout: 30000 });
 const rendererErrors = [];
+application.process().once('exit', (code, signal) => console.log(`Electron exit: ${code ?? signal}`));
 async function pollState(page, predicate) {
   for (let attempt = 0; attempt < 60; attempt++) {
     const state = await page.evaluate(() => window.ghost.getState());
@@ -31,6 +32,7 @@ try {
   page.setDefaultTimeout(12000);
   page.on('pageerror', error => rendererErrors.push(error.message));
   await page.locator('#search-input').waitFor();
+  await application.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].hide());
   const actualData = await application.evaluate(({ app }) => app.getPath('userData'));
   assert.equal(await realpath(actualData), await realpath(userData), 'Smoke checks require an isolated settings directory.');
   const initial = await pollState(page, s => s.runtime.ios && s.runtime.android);
@@ -86,7 +88,7 @@ try {
     await page.locator('#change-configuration').click();
     await chooseSetup(host, phone, expected);
   }
-  await page.waitForFunction(() => document.querySelector('.leaflet-tile-loaded'), null, { timeout: 15000 }).catch(() => console.log('Map tiles unavailable; continuing with coordinates.'));
+  await page.waitForFunction(() => document.querySelector('.leaflet-tile-loaded'), null, { timeout: 20000 });
   await page.screenshot({ path: path.join(output, 'ghost-desktop.png') });
   await page.locator('#latitude').fill('41.8827');
   await page.locator('#longitude').fill('-87.6233');
@@ -109,7 +111,7 @@ try {
   if (count) {
     await page.locator('.search-result').first().click();
     console.log(`Live search returned ${count} selectable results.`);
-  } else console.log(`Search error displayed: ${await page.locator('.search-error').textContent()}`);
+  } else throw new Error(`Live search failed: ${await page.locator('.search-error').textContent()}`);
   await page.waitForTimeout(1100); // Let the map's 800 ms camera animation finish.
   if (await page.locator('#toast').isVisible()) await page.locator('#toast-close').click();
   await page.screenshot({ path: path.join(output, 'ghost-destination.png') });
@@ -132,15 +134,25 @@ try {
     await page.getByRole('button', { name: 'Select these coordinates', exact: true }).click();
     await page.locator('#add-route-stop').click();
   }
+  await page.locator('[data-speed="20"]').click();
+  await pollState(page, s => Math.round(s.preferences.speedMph * 1.609344) === 20);
   await page.locator('#plan-route').click();
   await page.locator('#route-summary').waitFor({timeout: 25000});
   const planned = await page.evaluate(() => window.ghost.getRoute());
   assert.ok(planned.coordinates.length > 2, 'A real road route should contain road geometry.');
-  assert.equal(planned.speedMph, 45);
+  assert.equal(Math.round((await page.evaluate(() => window.ghost.getState())).preferences.speedMph * 1.609344), 20);
   await page.waitForTimeout(1100);
   await page.screenshot({path: path.join(output, 'ghost-route-preview.png')});
   console.log(`Live OSRM road route: ${planned.coordinates.length} points, ${Math.round(planned.distanceMeters)} metres. No route started.`);
-  await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(960, 680));
+  await page.locator('#load-bus-stops').click();
+  await page.waitForFunction(() => !document.querySelector('#load-bus-stops').disabled, null, {timeout:50000});
+  const stopCount = await page.locator('.bus-stop-marker').count();
+  assert.ok(stopCount > 0, await page.locator('#bus-stop-status').textContent());
+  console.log(`Live native bus-stop IPC: ${stopCount} stop icons rendered.`);
+  await page.locator('.transit-card').evaluate(el => el.scrollIntoView({block:'start'}));
+  if (await page.locator('#toast').isVisible()) await page.locator('#toast-close').click();
+  await page.screenshot({path:path.join(output,'ghost-transit-live.png')});
+  await application.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows()[0].showInactive(), BrowserWindow.getAllWindows()[0].setSize(960, 680)));
   await page.screenshot({ path: path.join(output, 'ghost-compact.png') });
   const final = await page.evaluate(() => window.ghost.getState());
   assert.equal(final.session, null);

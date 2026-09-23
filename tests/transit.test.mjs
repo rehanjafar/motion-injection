@@ -12,7 +12,7 @@ test('bus stops request bounded nearby area, parse nodes/platforms and cache res
   const result = await service.nearby(point);
   assert.equal(result.stops.length, 2); assert.equal(result.stops[0].label, '<b>Main</b>');
   assert.equal(result.stops[1].label, 'Unnamed bus stop');
-  assert.match(calls[0][1].body.get('data'), /around:1000,43.65,-79.38/);
+  assert.match(new URL(calls[0][0]).searchParams.get('data'), /around:1000,43.65,-79.38/);
   result.stops[0].label = 'mutated';
   assert.equal((await service.nearby(point)).stops[0].label, '<b>Main</b>'); assert.equal(calls.length, 1);
 });
@@ -39,4 +39,20 @@ test('only one transit search can be in flight', async () => {
   const first = service.nearby(point);
   await assert.rejects(service.nearby({...point, latitude: 44}), /current bus-stop search/);
   finish(Response.json({elements: []})); await first;
+});
+test('an overloaded provider is not retried during the 30-second cooldown', async () => {
+  let now=0, calls=0;
+  const service = new Transit({now:()=>now,fetcher:async()=>{calls++;return new Response('',{status:429});}});
+  await assert.rejects(service.nearby(point), /30 seconds/);
+  now=6000; await assert.rejects(service.nearby({...point,latitude:44}), /30 seconds/);
+  assert.equal(calls,2);
+  now=30000; await assert.rejects(service.nearby(point)); assert.equal(calls,4);
+});
+test('a failed provider falls back once and is skipped during cooldown', async () => {
+  let now=0; const urls=[];
+  const service=new Transit({now:()=>now,fetcher:async url=>{urls.push(new URL(url).host);return new URL(url).host==='maps.mail.ru' ? new Response('',{status:503}) : Response.json({elements:[stop]});}});
+  assert.equal((await service.nearby(point)).stops.length,1);
+  assert.deepEqual(urls,['maps.mail.ru','overpass-api.de']);
+  now=6000; await service.nearby({...point,latitude:44});
+  assert.deepEqual(urls,['maps.mail.ru','overpass-api.de','overpass-api.de']);
 });

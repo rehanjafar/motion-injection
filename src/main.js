@@ -142,7 +142,7 @@ $('#app').innerHTML = `
             <label class="setting-row"><span>Show bus-stop icons</span><input id="show-bus-stops" type="checkbox" /></label>
             <button id="load-bus-stops" class="secondary-button">Find stops near map centre</button>
             <p id="bus-stop-status" class="action-hint" role="status">Search within 1 km of the map centre. Click an icon to select a stop.</p>
-            <p class="transit-privacy">Search shares the map centre with OpenStreetMap’s Overpass service. Stop data may be incomplete.</p>
+            <p class="transit-privacy">Search shares the map centre with VK Maps or FOSSGIS to find OpenStreetMap stops. Stop data may be incomplete.</p>
           </section>
           <div id="route-controls" hidden>
             <form id="speed-form" class="speed-card">

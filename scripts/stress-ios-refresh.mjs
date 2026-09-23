@@ -91,6 +91,7 @@ class FakeTunnel:
         trace("tunnel-close")
 
 class FakeLockdown:
+    udid = SERIAL
     all_values = {"DeviceName": "Stress fake iPhone"}
     product_type = "iPhoneFake"
     product_version = "26.0"

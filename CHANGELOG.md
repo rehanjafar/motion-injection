@@ -1,3 +1,10 @@
+# Ghost Transit 0.2.1
+
+- Ship an Apple Silicon Mac app with bundled iPhone and Android runtimes.
+- Repair live transit lookup with an identifying User-Agent, GET queries, a second provider and busy-provider cooldowns.
+- Verify fixed location, 10/30 km/h movement and Restore on a connected iPhone; the owner confirmed the result in Maps.
+- Add real-service checks and extend packaged-app verification for search, road routes, bus icons and speed persistence.
+
 # Ghost Transit 0.2.0
 
 - Add nearby OpenStreetMap bus-stop icons, details and destination selection.

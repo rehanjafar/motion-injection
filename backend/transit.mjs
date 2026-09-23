@@ -3,13 +3,14 @@ import { coordinates, text } from './validation.mjs';
 // Shared by desktop IPC and the browser preview. No phone identity is transmitted.
 export class Transit {
   constructor({ fetcher = fetch, now = Date.now } = {}) {
-    this.fetcher = fetcher; this.now = now; this.cache = new Map(); this.pending = null; this.lastRequest = -Infinity;
+    this.fetcher = fetcher; this.now = now; this.cache = new Map(); this.pending = null; this.lastRequest = -Infinity; this.retryAfter = 0; this.providerCooldowns = new Map();
   }
   async nearby(input) {
     const { latitude, longitude } = coordinates(input);
     const key = `${latitude.toFixed(4)},${longitude.toFixed(4)}`;
     const cached = this.cache.get(key);
     if (cached && this.now() - cached.at < 300000) return structuredClone(cached.value);
+    if (this.now() < this.retryAfter) throw new Error('The bus-stop service is busy. Wait 30 seconds and try again.');
     if (this.pending) throw new Error('Please wait for the current bus-stop search.');
     if (this.now() - this.lastRequest < 5000) throw new Error('Wait five seconds before searching another area.');
     this.lastRequest = this.now();
@@ -25,13 +26,31 @@ export class Transit {
     const around = `(around:1000,${latitude},${longitude})`;
     const query = `[out:json][timeout:20];(node[highway=bus_stop]${around};nwr[public_transport=platform][bus=yes]${around};);out center tags;`;
     let response;
-    try {
-      response = await this.fetcher('https://overpass-api.de/api/interpreter', {
-        method: 'POST', body: new URLSearchParams({ data: query }), signal: AbortSignal.timeout(25000),
-        headers: { Accept: 'application/json' },
-      });
-    } catch { throw new Error('Bus stops could not load. Check your connection and try again.'); }
-    if (!response.ok) throw new Error(response.status === 429 ? 'The bus-stop service is busy. Try again shortly.' : `Bus-stop service returned ${response.status}. Try again later.`);
+    const providers = ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter'];
+    let lastError = 'Bus stops could not load. Check your connection and try again.';
+    for (const provider of providers) {
+      if (this.now() < (this.providerCooldowns.get(provider) || 0)) continue;
+      try {
+        const url = new URL(provider);
+        url.searchParams.set('data', query);
+        const candidate = await this.fetcher(url.href, {
+          signal: AbortSignal.timeout(20000),
+          headers: { Accept: 'application/json', 'User-Agent': 'GhostTransit/0.2.1 (+https://github.com/rehanjafar/ghost-transit)' },
+        });
+        if (candidate.ok) { response = candidate; break; }
+        await candidate.body?.cancel();
+        if (![406, 429, 500, 502, 503, 504].includes(candidate.status)) throw new Error(`Bus-stop service returned ${candidate.status}.`);
+        lastError = 'The bus-stop services are busy. Wait 30 seconds and try again.';
+      } catch (error) {
+        if (error.message?.startsWith('Bus-stop service returned')) throw error;
+      }
+      // Respect a busy provider instead of retrying it on every pan/search.
+      this.providerCooldowns.set(provider, this.now() + 30000);
+    }
+    if (!response) {
+      this.retryAfter = this.now() + 30000;
+      throw new Error(lastError);
+    }
     // Enforce the byte limit while streaming, before constructing the JSON document.
     const reader = response.body.getReader();
     const chunks = []; let length = 0;
