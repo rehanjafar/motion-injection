@@ -1,3 +1,10 @@
+# Ghost Transit 0.3.1
+
+- Repair Mac bundle signing: apply an ad-hoc signature with hardened runtime and the Electron entitlements required for JIT and library loading.
+- Verify the completed app's resource seal and native binary signatures before producing installers.
+- Expand the README with installation, macOS warnings, phone setup, schedules, travel modes, speed timing, fixed/route switching, recovery and troubleshooting.
+- This release is still not Developer ID signed or notarized. Signature integrity does not imply Gatekeeper approval.
+
 # Ghost Transit 0.3.0
 
 - Schedule a route for a chosen date/time with cancellation, restart review and explicit handling of missed departures.

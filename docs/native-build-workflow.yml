@@ -62,7 +62,7 @@ jobs:
           GHOST_BUILD_PYTHON: ${{ steps.python.outputs.python-path }}
       - name: Test adapters and sidecar
         run: npm test
-      - name: Build unsigned installers without publishing
+      - name: Build installers with local Mac signing, without publishing
         run: npm run dist -- --publish never --${{ matrix.arch }}
       - name: Upload installer artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

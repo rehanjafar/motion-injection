@@ -1,6 +1,6 @@
 {
   "name": "ghost-transit",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Phone location simulation with nearby bus stops and adjustable route speed.",
   "author": "Ghost contributors",
@@ -21,7 +21,8 @@
     "runtime:prepare": "node scripts/prepare-runtime.mjs",
     "pack": "npm run build && node scripts/check-resources.mjs && electron-builder --dir",
     "dist": "npm run build && node scripts/check-resources.mjs && electron-builder",
-    "test:live": "node scripts/check-live-services.mjs"
+    "test:live": "node scripts/check-live-services.mjs",
+    "test:mac-signature": "node scripts/verify-mac-signature.mjs"
   },
   "dependencies": {
     "leaflet": "1.9.4",
@@ -71,7 +72,7 @@
         "zip"
       ],
       "category": "public.app-category.developer-tools",
-      "identity": null,
+      "identity": "-",
       "extendInfo": {
         "NSLocalNetworkUsageDescription": "Ghost connects to your trusted phone on the same Wi-Fi network to simulate locations.",
         "NSBonjourServices": [
@@ -79,7 +80,10 @@
           "_adb-tls-connect._tcp",
           "_adb-tls-pairing._tcp"
         ]
-      }
+      },
+      "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
     },
     "win": {
       "target": [
@@ -90,6 +94,7 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
     },
-    "artifactName": "Ghost-Transit-${version}-${os}-${arch}.${ext}"
+    "artifactName": "Ghost-Transit-${version}-${os}-${arch}.${ext}",
+    "afterSign": "./scripts/verify-mac-signature.mjs"
   }
 }

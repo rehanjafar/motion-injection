@@ -1,5 +1,14 @@
 # Ghost Transit validation
 
+## Version 0.3.1 — Mac signing repair
+
+- Reproduced the 0.3.0 signing defect in both the packaged app and the installed Applications copy: `code has no resources but signature indicates they must be present`. Local launches and installer checksums did not catch it in the earlier checks.
+- Explicit ad-hoc signing replaces skipped signing. Hardened runtime stays enabled with Electron JIT and library-loading entitlements. No Developer ID Application certificate was available.
+- Build hook validates the app resource seal and all 164 native Mach-O signatures before installer creation.
+- Packaged app launched with both phone runtimes available and one USB phone detected. Live search, driving/pedestrian routing, 145 bus-stop icons, timing configuration and schedule validation passed. No phone location changes were sent.
+- ZIP extraction round-trip retained valid signatures. An intentionally added resource in a temporary extracted copy was correctly rejected by the verifier. DMG integrity and release checksums passed.
+- Gatekeeper assessment remains **rejected**. This local integrity repair does not provide Apple notarization, trusted publisher identity or guaranteed first-run approval on another Mac.
+
 ## Version 0.3.0 — September 23, 2026
 
 - Node 24.20.0: 159 tests passed, zero failed or skipped (including the Python bridge wrapper).
