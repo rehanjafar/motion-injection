@@ -50,7 +50,7 @@ async function boot() {
   const android = new AndroidAdapter({ ...options, ...callbacks });
   controller = new Controller({ adapters: { ios, android }, network: wifiStatus, store: new Store(path.join(app.getPath('userData'), 'settings.json')) });
   controller.on('state', state => {
-    const active = state.session && ['active', 'applying', 'reconnecting'].includes(state.session.status);
+    const active = state.schedule?.status === 'armed' || state.session && ['active', 'applying', 'reconnecting'].includes(state.session.status);
     if (active && wakeLock == null) wakeLock = powerSaveBlocker.start('prevent-app-suspension');
     if (!active && wakeLock != null) { powerSaveBlocker.stop(wakeLock); wakeLock = null; }
     if (window && !window.isDestroyed()) window.webContents.send('ghost:state', state);
@@ -68,6 +68,12 @@ async function boot() {
     nearbyStops: point => transit.nearby(point),
     setRouteSpeed: speed => controller.setRouteSpeed(speed),
     getRoute: () => controller.getRoute(),
+    getActiveRoute: () => controller.getActiveRoute(),
+    getScheduledRoute: () => controller.getScheduledRoute(),
+    findBusRoutes: value => controller.findBusRoutes(value),
+    configureRoute: value => controller.configureRoute(value),
+    scheduleRoute: value => controller.scheduleRoute(value),
+    cancelSchedule: () => controller.cancelSchedule(),
     planRoute: value => controller.planRoute(value),
     startRoute: value => controller.startRoute(value),
     pauseRoute: () => controller.pauseRoute(),

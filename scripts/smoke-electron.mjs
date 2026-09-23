@@ -146,7 +146,14 @@ try {
   console.log(`Live OSRM road route: ${planned.coordinates.length} points, ${Math.round(planned.distanceMeters)} metres. No route started.`);
   await page.locator('#load-bus-stops').click();
   await page.waitForFunction(() => !document.querySelector('#load-bus-stops').disabled, null, {timeout:50000});
-  const stopCount = await page.locator('.bus-stop-marker').count();
+  let stopCount = await page.locator('.bus-stop-marker').count();
+  if(!stopCount && /busy/.test(await page.locator('#bus-stop-status').textContent())) {
+    console.log('Transit provider busy; respecting its cooldown before one explicit retry.');
+    await page.waitForTimeout(31000);
+    await page.locator('#load-bus-stops').click();
+    await page.waitForFunction(()=>!document.querySelector('#load-bus-stops').disabled,null,{timeout:50000});
+    stopCount=await page.locator('.bus-stop-marker').count();
+  }
   assert.ok(stopCount > 0, await page.locator('#bus-stop-status').textContent());
   console.log(`Live native bus-stop IPC: ${stopCount} stop icons rendered.`);
   await page.locator('.transit-card').evaluate(el => el.scrollIntoView({block:'start'}));
@@ -154,6 +161,28 @@ try {
   await page.screenshot({path:path.join(output,'ghost-transit-live.png')});
   await application.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows()[0].showInactive(), BrowserWindow.getAllWindows()[0].setSize(960, 680)));
   await page.screenshot({ path: path.join(output, 'ghost-compact.png') });
+  await page.locator('[data-location-mode="fixed"]').click();
+  await page.evaluate(()=>window.ghost.scanDevices());
+  assert.equal(await page.locator('#fixed-actions').isVisible(),true);
+  await page.locator('[data-location-mode="route"]').click();
+  assert.equal(await page.locator('#route-stops li').count(),2,'Switching tabs preserves the draft');
+  await page.locator('[data-travel-mode="walking"]').click();
+  await page.locator('#plan-route').click();
+  await page.waitForFunction(()=>!document.querySelector('#route-summary').hidden && document.querySelector('#route-summary').textContent.includes('Walking'),null,{timeout:25000});
+  const walking=await page.evaluate(()=>window.ghost.getRoute());
+  assert.equal(walking.mode,'walking');assert.ok(walking.coordinates.length>2);
+  console.log(`Packaged pedestrian route: ${walking.coordinates.length} points.`);
+  await page.locator('[data-stop-wait="0"]').fill('15');
+  await page.locator('[data-stop-speed="0"]').fill('6');
+  // Only configure the route; this IPC cannot change a phone or arm a timer.
+  const configured=await page.evaluate(async()=>{const p=await window.ghost.getRoute();p.waypoints[0].dwellSeconds=15;p.waypoints[0].speedKmh=6;return window.ghost.configureRoute({routeId:p.id,stops:p.waypoints});});
+  assert.equal(configured.waypoints[0].dwellSeconds,15);assert.equal(configured.waypoints[0].speedKmh,6);
+  await page.locator('.schedule-card summary').click();
+  await page.locator('#departure-time').fill('2026-01-01T12:30');
+  const rejected=await page.evaluate(async()=>{try{const p=await window.ghost.getRoute();await window.ghost.scheduleRoute({routeId:p.id,deviceId:'no-phone',startAt:'2020-01-01T00:00:00Z'});return false;}catch(e){return e.message.includes('future');}});
+  assert.equal(rejected,true,'Past schedules must be rejected before any device access');
+  await page.locator('#schedule-form').scrollIntoViewIfNeeded();
+  await page.screenshot({path:path.join(output,'ghost-schedule-controls.png')});
   const final = await page.evaluate(() => window.ghost.getState());
   assert.equal(final.session, null);
   assert.deepEqual(rendererErrors, []);

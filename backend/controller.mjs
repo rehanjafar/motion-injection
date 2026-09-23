@@ -1,7 +1,9 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { place, text, geocoderUrl } from './validation.mjs';
-import { Router, measurePath, pointAlong, validateSpeed, speedToMps } from './routing.mjs';
+import { Router, measurePath, pointAlong, validateSpeed, speedToMps, routeStop } from './routing.mjs';
+
+import { advanceJourney, remainingTime } from './journey.mjs';
 
 const REPLACEABLE_SESSION_STATUSES = new Set(['unknown', 'waiting', 'error']);
 const USABLE_REPLACEMENT_STATES = new Set(['ready', 'setup-required']);
@@ -20,12 +22,18 @@ export class Controller extends EventEmitter {
     this.recoveryPromise = null;
     this.deviceMisses = new Map();
     this.router = router; this.clock = clock;
-    this.plannedRoute = null; this.routePath = null;
+    this.plannedRoute = null; this.routePath = null; this.activePlan = null; this.planRevision = 0;
+    this.state.schedule = null; this.departureTimer = null;
     this.state.route = null; this.routeTimer = null; this.routeUpdate = null;
   }
   async init() {
     const saved = await this.store.load();
     Object.assign(this.state, saved, { warning: this.store.warning });
+    if (this.state.schedule) {
+      this.state.schedule.status = 'needs-review';
+      this.state.schedule.message = 'App restarted. Review and schedule this route again; it will not start automatically.';
+      await this.persist();
+    }
     for (const adapter of Object.values(this.adapters)) adapter.connection = this.state.preferences.connection === 'wifi' ? 'wifi' : 'usb';
     if (this.state.session) {
       this.state.session.status = 'unknown';
@@ -36,11 +44,11 @@ export class Controller extends EventEmitter {
     }
     return this.scanDevices();
   }
-  snapshot() { return structuredClone(this.state); }
+  snapshot() { const result=structuredClone(this.state); if(result.schedule?.plan) {result.schedule.routeLabel=result.schedule.plan.service?.label || result.schedule.plan.waypoints.at(-1)?.label;delete result.schedule.plan;} return result; }
   notify() { this.emit('state', this.snapshot()); }
   async persist() {
-    const { savedPlaces, recentPlaces, session, preferences } = this.state;
-    await this.store.save({ schemaVersion: 1, savedPlaces, recentPlaces, session, preferences });
+    const { savedPlaces, recentPlaces, session, preferences, schedule } = this.state;
+    await this.store.save({ schemaVersion: 1, savedPlaces, recentPlaces, session, preferences, schedule });
   }
   async exclusive(fn) {
     if (this.state.busy) throw new Error('Wait for the current device operation to finish.');
@@ -276,15 +284,19 @@ export class Controller extends EventEmitter {
       await this.scan(); return this.snapshot();
     });
   }
-  async applyLocation(input, route = null) {
+  async applyLocation(input, route = null, scheduled = false) {
     const point = place(input);
     return this.exclusive(async () => {
+      if (route && (this.suspended || this.closing)) throw new Error('The Mac must stay awake to start movement.');
+      if (scheduled && (this.state.schedule !== scheduled || scheduled.status !== 'starting' || this.now()-Date.parse(scheduled.startAt)>60000)) throw new Error('Scheduled departure was cancelled.');
+
       const device = this.device(input.deviceId);
       const previous = this.state.session;
       if (previous && previous.deviceId !== device.id) {
         throw new Error('Restore the previous phone session before setting another location.');
       }
       this.pauseRouteMotion();
+      if (!scheduled && this.state.schedule?.status === 'armed') await this.cancelSchedule();
       const recovering = previous && previous.status !== 'active';
       const wasLive = previous && this.canResume(previous);
       const current = { id: randomUUID(), deviceId: device.id, platform: device.platform, deviceName: device.name, serial: device.serial, connection: device.connection, ...(device.hardwareId ? {hardwareId: device.hardwareId} : {}), ...point, status: 'applying', autoReconnect: Boolean(wasLive), refreshCount: 0, lastRefreshAt: null, message: recovering ? 'Reconnecting this phone and sending the new location…' : 'Sending the selected location to your phone…', startedAt: new Date(this.now()).toISOString() };
@@ -292,7 +304,15 @@ export class Controller extends EventEmitter {
       // Journal before device mutation, so a crash cannot discard an unresolved session.
       try { await this.persist(); }
       catch (error) { this.state.session = previous; throw error; }
-      this.state.route = route ? { id: route.id, deviceId: device.id, status: 'starting', speedMph: this.state.preferences.speedMph || 45, distanceMeters: route.distanceMeters, traveledMeters: 0, remainingSeconds: route.distanceMeters / speedToMps(this.state.preferences.speedMph || 45), point, message: 'Sending the route start to your phone…' } : null;
+      if (route) {
+        this.activePlan = structuredClone(route); this.routePath = measurePath(route.coordinates);
+        const first = route.waypoints[0];
+        this.state.route = { id: route.id, mode: route.mode || 'car', deviceId: device.id, status: 'starting', speedMph: first.speedKmh != null ? first.speedKmh / 1.609344 : route.initialSpeedMph || this.state.preferences.speedMph || 45, distanceMeters: route.distanceMeters, traveledMeters: 0, nextStop: 1, holdSeconds: first.dwellSeconds || 0, departureSpeedMph: null, point, message: 'Sending the route start to your phone…' };
+        this.state.route.remainingSeconds = remainingTime(this.state.route, this.activePlan);
+      } else if (this.state.route) {
+        this.state.route.status = 'parked';
+        this.state.route.message = 'Fixed location active. Your route is held; return to it when ready.';
+      }
       this.notify();
       this.resumeSessionId = wasLive ? current.id : null;
       this.retryAt = 0; this.retryAttempts = 0;
@@ -318,6 +338,7 @@ export class Controller extends EventEmitter {
     // must never cause the next device scan to resume something the user stopped.
     const recovering = this.recoveryPromise;
     if (this.state.busy && !recovering) throw new Error('Wait for the current device operation to finish.');
+    await this.cancelSchedule();
     this.pauseRouteMotion();
     this.resumeSessionId = null;
     if (this.state.session) this.state.session.autoReconnect = false;
@@ -427,6 +448,7 @@ export class Controller extends EventEmitter {
   }
   async suspend() {
     this.suspended = true;
+    if (this.state.schedule?.status === 'armed') await this.reviewSchedule('Computer slept. Review and schedule the route again.');
     if (this.state.session) await this.sessionEnded({ deviceId: this.state.session.deviceId, error: 'Computer sleep interrupted the connection.' });
   }
   async resume() { this.suspended = false; return this.scanDevices(); }
@@ -439,31 +461,97 @@ export class Controller extends EventEmitter {
       const route = this.state.route;
       if (route) {
         route.speedMph = speed;
-        route.remainingSeconds = Math.max(0, route.distanceMeters - route.traveledMeters) / speedToMps(speed);
+        route.departureSpeedMph = null;
+        route.remainingSeconds = this.activePlan ? remainingTime(route, this.activePlan) : Math.max(0, route.distanceMeters - route.traveledMeters) / speedToMps(speed);
         // New speed begins with the next interval, never retroactively moves the phone.
         if (route.status === 'running') { this.routeStepAt = this.clock(); this.scheduleRouteTick(); }
       }
     });
   }
   getRoute() { return this.plannedRoute ? structuredClone(this.plannedRoute) : null; }
-  async planRoute(waypoints) {
-    if (this.state.busy || (this.state.route && this.state.session)) throw new Error('Finish the current operation and restore real location before changing the route.');
-    const route = await this.router.plan(waypoints);
-    if (this.state.busy || (this.state.route && this.state.session)) throw new Error('Finish the current operation and restore real location before changing the route.');
+  getActiveRoute() { return this.activePlan ? structuredClone(this.activePlan) : null; }
+  getScheduledRoute() { return this.state.schedule?.plan ? structuredClone(this.state.schedule.plan) : null; }
+  async findBusRoutes(point) { return this.router.findBusRoutes(point); }
+  async planRoute(input) {
+    const revision = ++this.planRevision;
+    const route = await this.router.plan(input);
+    if (revision !== this.planRevision) throw new Error('A newer route request replaced this result.');
     this.plannedRoute = route;
-    this.routePath = measurePath(route.coordinates);
+    return this.getRoute();
+  }
+  configureRoute({routeId, stops} = {}) {
+    if (this.plannedRoute?.id !== routeId && this.state.schedule?.plan?.id === routeId) this.plannedRoute=this.getScheduledRoute();
+    if (this.plannedRoute?.id !== routeId && this.activePlan?.id === routeId) this.plannedRoute=structuredClone(this.activePlan);
+    if (!this.plannedRoute || this.plannedRoute.id !== routeId) throw new Error('Plan the route first.');
+    if (!Array.isArray(stops) || stops.length !== this.plannedRoute.waypoints.length) throw new Error('The route stops changed. Plan again.');
+    const waypoints=stops.map(routeStop);
+    if (waypoints.some((p,i) => p.latitude !== this.plannedRoute.waypoints[i].latitude || p.longitude !== this.plannedRoute.waypoints[i].longitude)) throw new Error('Plan again after moving a stop.');
+    this.plannedRoute.waypoints=waypoints;
     return this.getRoute();
   }
   async startRoute({ deviceId, routeId } = {}) {
     const route = this.plannedRoute;
     if (!route || route.id !== routeId) throw new Error('Plan the route before starting.');
-    if (this.state.route && this.state.session) throw new Error('Restore real location before starting another route.');
-    await this.applyLocation({ deviceId, ...pointAlong(this.routePath, 0), label: `Route to ${route.waypoints.at(-1).label}` }, route);
+    return this.startPlannedRoute(route, deviceId);
+  }
+  async startPlannedRoute(route, deviceId, scheduled = false) {
+    if (this.closing || this.suspended) throw new Error('Keep the app open and the Mac awake to start.');
+    await this.applyLocation({ deviceId, ...pointAlong(measurePath(route.coordinates), 0), label: `Route to ${route.waypoints.at(-1).label}` }, route, scheduled);
     if (this.closing || this.suspended || this.state.session?.status !== 'active' || this.state.route?.status !== 'starting') return this.snapshot();
     this.state.route.status = 'running';
-    this.state.route.message = 'Following the road at your selected speed. Sending a location every second.';
+    this.state.route.message = 'Following the route at your selected speed. Sending a location every second.';
     this.routeStepAt = this.clock();
     this.scheduleRouteTick(); this.notify(); return this.snapshot();
+  }
+  async scheduleRoute({deviceId, routeId, startAt} = {}) {
+    return this.exclusive(async () => {
+      if(this.suspended || this.closing) throw new Error('Keep the Mac awake and the app open to schedule.');
+      const at = Date.parse(startAt);
+      if(typeof startAt !== 'string' || !Number.isFinite(at) || at <= this.now() || at > this.now()+30*86400000) throw new Error('Choose a future departure within 30 days.');
+      const device = this.device(deviceId);
+      if(device.state !== 'ready') throw new Error('Prepare this phone before scheduling.');
+      if(this.state.session && this.state.session.deviceId !== deviceId) throw new Error('Restore the other phone before scheduling.');
+      if(!this.plannedRoute || this.plannedRoute.id !== routeId) throw new Error('Plan the route before scheduling.');
+      const previous = this.state.schedule;
+      this.state.schedule = {id:randomUUID(), status:'armed',deviceId,deviceName:device.name,startAt:new Date(at).toISOString(),plan:{...this.getRoute(),initialSpeedMph:this.state.preferences.speedMph || 45},message:'Scheduled. Keep Ghost Transit open, the Mac awake and this phone connected.'};
+      try {await this.persist();} catch(error) {this.state.schedule=previous;throw error;}
+      this.armDepartureTimer();
+    });
+  }
+  async cancelSchedule() {
+    if(this.state.schedule?.status==='starting' && this.state.busy) throw new Error('The scheduled route is starting. Wait for it, then Pause or Restore.');
+    clearTimeout(this.departureTimer);this.departureTimer=null;
+    const previous=this.state.schedule;this.state.schedule=null;
+    try {await this.persist();} catch(error) {this.state.schedule=previous;if(previous?.status==='armed')this.armDepartureTimer();throw error;}
+    this.notify();return this.snapshot();
+  }
+  async reviewSchedule(message) {
+    clearTimeout(this.departureTimer);this.departureTimer=null;
+    if(this.state.schedule) {this.state.schedule.status='needs-review';this.state.schedule.message=message;await this.persist();this.notify();}
+  }
+  armDepartureTimer() {
+    clearTimeout(this.departureTimer);
+    if(this.closing || this.state.schedule?.status!=='armed')return;
+    this.departureTimer=setTimeout(() => {this.departureTimer=null;this.checkDeparture().catch(error => {this.state.warning=error.message;this.notify();});},1000);
+    this.departureTimer.unref?.();
+  }
+  async checkDeparture() {
+    const scheduled=this.state.schedule;
+    if(!scheduled || scheduled.status!=='armed' || this.closing)return;
+    const late=this.now()-Date.parse(scheduled.startAt);
+    if(late<0) {this.armDepartureTimer();return;}
+    if(late>60000 || this.suspended || this.state.busy || (this.state.session && this.state.session.deviceId!==scheduled.deviceId)) {
+      await this.reviewSchedule('Departure missed or the phone is busy. Review and schedule again.');return;
+    }
+    try {
+      const device=this.device(scheduled.deviceId);
+      if(device.state!=='ready')throw new Error('The scheduled phone is not ready.');
+      scheduled.status='starting';await this.persist();
+      // Cancellation while the journal was being written must win.
+      if(this.state.schedule!==scheduled || this.suspended || this.closing)return;
+      await this.startPlannedRoute(scheduled.plan,scheduled.deviceId,scheduled);
+      if(this.state.schedule===scheduled) {scheduled.status='started';scheduled.message='Scheduled route started.';await this.persist();this.notify();}
+    } catch(error) {if(this.state.schedule===scheduled)await this.reviewSchedule(`Could not start: ${error.message}`);}
   }
   pauseRouteMotion(message = 'Paused. Your phone holds the last route location.') {
     clearTimeout(this.routeTimer); this.routeTimer = null;
@@ -479,10 +567,12 @@ export class Controller extends EventEmitter {
   async resumeRoute() {
     return this.exclusive(async () => {
       const route = this.state.route, current = this.state.session;
-      if (!route || route.status !== 'paused') throw new Error('There is no paused route to resume.');
+      if (!route || !['paused','parked'].includes(route.status)) throw new Error('There is no paused route to resume.');
       if (this.closing || this.suspended || !current || current.deviceId !== route.deviceId) throw new Error('Reconnect the original phone before resuming.');
       const device = this.device(current.deviceId);
-      if (current.status !== 'active') {
+      if(this.state.schedule?.status==='armed') await this.cancelSchedule();
+      if (current.status !== 'active' || route.status === 'parked') {
+        Object.assign(current, route.point);
         current.id = randomUUID(); current.status = 'reconnecting';
         try {
           await this.persist(); this.notify();
@@ -520,12 +610,14 @@ export class Controller extends EventEmitter {
     const operation = async () => {
       try {
         const device = this.device(current.deviceId);
-        const distance = Math.min(route.distanceMeters, route.traveledMeters + speedToMps(route.speedMph || 45) * elapsed / 1000);
+        advanceJourney(route, this.activePlan, elapsed / 1000);
+        const distance = route.traveledMeters;
         const point = pointAlong(this.routePath, distance);
         // Record the attempted point before sending. Recovery holds this point;
         // it never advances the route while transport state is uncertain.
         Object.assign(current, point);
-        Object.assign(route, { point, traveledMeters: distance, remainingSeconds: (route.distanceMeters - distance) / speedToMps(route.speedMph || 45) });
+        Object.assign(route, { point, traveledMeters: distance });
+        route.message = route.holdSeconds > 0 ? `Waiting at stop ${route.nextStop}. ${Math.ceil(route.holdSeconds)} seconds remaining.` : 'Following the route at your selected speed.';
         const adapter = this.adapters[device.platform];
         const result = await (adapter.update ? adapter.update(device, { ...point, sessionId: current.id }) : adapter.set(device, { ...point, sessionId: current.id }));
         if (this.state.session !== current || current.status !== 'active' || this.closing) return;
@@ -583,6 +675,7 @@ export class Controller extends EventEmitter {
   }
   async dispose(options) {
     this.closing = true; this.resumeSessionId = null;
+    clearTimeout(this.departureTimer);this.departureTimer=null;
     this.pauseRouteMotion();
     if (this.routeUpdate) await this.routeUpdate.catch(() => {});
     if (this.scanning) await this.scanning.catch(() => {});

@@ -140,8 +140,11 @@ test('failed update or late acknowledgement cannot hide transport loss, and a ne
 test('unplanned routes and changed endpoints cannot bypass route planning', async t => {
   const f = await fixture(t);
   await assert.rejects(f.c.startRoute({deviceId: f.phone.id, routeId: 'other'}), /Plan the route/);
-  await f.start(); await assert.rejects(f.c.planRoute(plan.waypoints), /restore real location/);
-  await assert.rejects(f.start(), /Restore real location/);
+  await f.start();
+  const current=f.c.state.route, activePath=f.c.routePath;
+  await f.c.planRoute(plan.waypoints);
+  assert.equal(f.c.state.route,current);assert.equal(f.c.routePath,activePath);
+  await f.start();assert.equal(f.c.state.route.status,'running');
 });
 
 test('speed changes before and during playback alter distance and ETA without jumping', async t => {
@@ -169,4 +172,90 @@ test('invalid speed and failed storage never change active playback speed', asyn
   f.c.store.save = async () => { throw new Error('Disk full'); };
   await assert.rejects(f.c.setRouteSpeed(10), /Disk full/);
   assert.equal(f.c.state.route.speedMph, 45); assert.equal(f.c.state.preferences.speedMph, 45);
+});
+
+
+test('fixed location parks route and resume restores the held point without Restore', async t=>{
+  const f=await fixture(t);await f.start();f.advance(1000);await f.c.tickRoute();
+  const held={...f.c.state.route.point},distance=f.c.state.route.traveledMeters;
+  await f.c.applyLocation({deviceId:f.phone.id,latitude:1,longitude:1,label:'Fixed'});
+  assert.equal(f.c.state.route.status,'parked');assert.equal(f.c.state.session.latitude,1);
+  f.advance(60000);await f.c.tickRoute();assert.equal(f.c.state.route.traveledMeters,distance);
+  await f.c.resumeRoute();assert.equal(f.c.state.session.latitude,held.latitude);assert.equal(f.c.state.session.longitude,held.longitude);
+  f.advance(1000);await f.c.tickRoute();close(f.c.state.route.traveledMeters,distance+ROUTE_SPEED_MPS);
+  assert.ok(!f.calls.some(c=>c[0]==='clear'));
+});
+test('editing and planning a second geometry cannot redirect running route',async t=>{
+  const f=await fixture(t);await f.start();
+  f.c.router.plan=async()=>({...structuredClone(plan),id:'new',coordinates:[[10,10],[11,10]]});
+  await f.c.planRoute(plan.waypoints);f.advance(1000);await f.c.tickRoute();
+  assert.ok(f.c.state.session.longitude<1);assert.equal(f.c.activePlan.id,'road');assert.equal(f.c.getRoute().id,'new');
+});
+test('scheduled departure captures route and speed and runs once at the chosen time',async t=>{
+  const f=await fixture(t);await f.c.setRouteSpeed(10);
+  await f.c.scheduleRoute({deviceId:f.phone.id,routeId:plan.id,startAt:new Date(f.c.now()+2000).toISOString()});
+  assert.equal(f.calls.filter(c=>c[0]==='set').length,0);
+  await f.c.setRouteSpeed(30);f.c.plannedRoute=null;
+  f.advance(1000);await f.c.checkDeparture();assert.equal(f.c.state.session,null);
+  f.advance(1000);await f.c.checkDeparture();assert.equal(f.c.state.route.status,'running');assert.equal(f.c.state.route.speedMph,10);
+  await f.c.checkDeparture();assert.equal(f.calls.filter(c=>c[0]==='set').length,1);assert.equal(f.c.state.schedule.status,'started');
+  assert.equal(f.c.snapshot().schedule.plan,undefined,'Do not publish geometry on every heartbeat');
+});
+test('cancel and Restore remove scheduled movement before any phone command',async t=>{
+  const f=await fixture(t);
+  const arm=()=>f.c.scheduleRoute({deviceId:f.phone.id,routeId:plan.id,startAt:new Date(f.c.now()+2000).toISOString()});
+  await arm();await f.c.cancelSchedule();f.advance(3000);await f.c.checkDeparture();assert.equal(f.c.state.session,null);
+  await arm();await f.c.stopLocation();f.advance(3000);await f.c.checkDeparture();assert.equal(f.c.state.schedule,null);
+  assert.equal(f.calls.filter(c=>c[0]==='set').length,0);
+});
+for(const cause of ['late','disconnected','sleep','busy']) test(`scheduled departure needs review when ${cause}, never catches up`,async t=>{
+  const f=await fixture(t);
+  await f.c.scheduleRoute({deviceId:f.phone.id,routeId:plan.id,startAt:new Date(f.c.now()+2000).toISOString()});
+  if(cause==='disconnected'){f.disconnect();await f.c.scanDevices();}
+  if(cause==='sleep')await f.c.suspend();
+  if(cause==='busy')f.c.state.busy=true;
+  f.advance(cause==='late'?70000:2000);await f.c.checkDeparture();f.c.state.busy=false;
+  assert.equal(f.c.state.schedule.status,'needs-review');assert.equal(f.c.state.session,null);
+  f.reconnect();await f.c.resume();await f.c.checkDeparture();assert.equal(f.c.state.session,null);
+});
+test('reopened schedules never auto-run and failed schedule persistence does not arm',async t=>{
+  const f=await fixture(t);
+  await f.c.scheduleRoute({deviceId:f.phone.id,routeId:plan.id,startAt:new Date(f.c.now()+2000).toISOString()});
+  const restarted=new Controller({adapters:{ios:f.adapter},store:f.c.store,now:f.c.now});t.after(()=>restarted.dispose({restore:false}));
+  await restarted.init();assert.equal(restarted.state.schedule.status,'needs-review');assert.equal(restarted.departureTimer,null);
+  await f.c.cancelSchedule();f.c.store.save=async()=>{throw new Error('Disk full');};
+  await assert.rejects(f.c.scheduleRoute({deviceId:f.phone.id,routeId:plan.id,startAt:new Date(f.c.now()+2000).toISOString()}),/Disk full/);
+  assert.equal(f.c.state.schedule,null);assert.equal(f.c.departureTimer,null);
+});
+test('schedule validates dates, route, phone and is cancelled by manual fixed location',async t=>{
+  const f=await fixture(t);
+  for(const startAt of ['bad',new Date(f.c.now()-1).toISOString(),new Date(f.c.now()+31*86400000).toISOString()])await assert.rejects(f.c.scheduleRoute({deviceId:f.phone.id,routeId:plan.id,startAt}));
+  await f.c.scheduleRoute({deviceId:f.phone.id,routeId:plan.id,startAt:new Date(f.c.now()+2000).toISOString()});
+  await f.c.applyLocation({deviceId:f.phone.id,latitude:1,longitude:1});assert.equal(f.c.state.schedule,null);
+  f.advance(2000);await f.c.checkDeparture();assert.equal(f.c.state.session.latitude,1);
+});
+test('configured stop waits and speeds are frozen for active route',async t=>{
+  const f=await fixture(t);f.c.configureRoute({routeId:plan.id,stops:plan.waypoints.map((p,i)=>({...p,dwellSeconds:i===0?2:0,speedKmh:i===0?36:null}))});
+  await f.start();f.advance(1000);await f.c.tickRoute();close(f.c.state.route.traveledMeters,0);
+  f.advance(1000);await f.c.tickRoute();close(f.c.state.route.traveledMeters,0);
+  f.advance(1000);await f.c.tickRoute();close(f.c.state.route.traveledMeters,10);
+  f.c.configureRoute({routeId:plan.id,stops:plan.waypoints});f.advance(1000);await f.c.tickRoute();close(f.c.state.route.traveledMeters,20);
+  assert.throws(()=>f.c.configureRoute({routeId:plan.id,stops:[{...plan.waypoints[0],longitude:10},plan.waypoints[1]]}),/moving a stop/);
+});
+
+test('scheduled departure timer runs without renderer events and snapshot can be reviewed after restart',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=await fixture(t);
+  await f.c.scheduleRoute({deviceId:f.phone.id,routeId:plan.id,startAt:new Date(f.c.now()+2000).toISOString()});
+  const reviewed=f.c.getScheduledRoute();reviewed.waypoints[0].dwellSeconds=99;
+  assert.notEqual(f.c.getScheduledRoute().waypoints[0].dwellSeconds,99);
+  f.advance(1000);t.mock.timers.tick(1000);await new Promise(resolve=>setImmediate(resolve));assert.equal(f.c.state.session,null);
+  f.advance(1000);t.mock.timers.tick(1000);await new Promise(resolve=>setImmediate(resolve));assert.equal(f.c.state.route.status,'running');
+});
+test('switching to fixed waits for in-flight route update and cannot be overwritten by it',async t=>{
+  const f=await fixture(t);await f.start();let finish;
+  f.adapter.update=()=>new Promise(resolve=>{finish=resolve;});f.advance(1000);
+  const tick=f.c.tickRoute();const fixed=f.c.applyLocation({deviceId:f.phone.id,latitude:2,longitude:2});
+  finish({});await Promise.all([tick,fixed]);assert.equal(f.c.state.session.latitude,2);assert.equal(f.c.state.route.status,'parked');
+  assert.equal(f.c.routeTimer,null);
 });

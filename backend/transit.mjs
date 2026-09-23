@@ -25,6 +25,23 @@ export class Transit {
   async load(latitude, longitude) {
     const around = `(around:1000,${latitude},${longitude})`;
     const query = `[out:json][timeout:20];(node[highway=bus_stop]${around};nwr[public_transport=platform][bus=yes]${around};);out center tags;`;
+    const data = await this.query(query);
+    const seen = new Set(), stops = [];
+    for (const item of data.elements) {
+      try {
+        if (!['node', 'way', 'relation'].includes(item.type) || !Number.isSafeInteger(item.id)) continue;
+        const tags = item.tags || {};
+        if (tags.highway !== 'bus_stop' && !(tags.public_transport === 'platform' && tags.bus === 'yes')) continue;
+        const point = coordinates({ latitude: item.lat ?? item.center?.lat, longitude: item.lon ?? item.center?.lon });
+        const id = `${item.type}/${item.id}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        stops.push({ id, ...point, label: text(tags.name, 'Unnamed bus stop'), reference: text(tags.ref, '', 60), operator: text(tags.operator || tags.network, '', 120) });
+      } catch { /* Ignore malformed individual map features. */ }
+    }
+    return { stops: stops.slice(0, 500), truncated: stops.length > 500, centre: { latitude, longitude }, radiusMeters: 1000 };
+  }
+  async query(query, maxBytes = 2000000) {
     let response;
     const providers = ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter'];
     let lastError = 'Bus stops could not load. Check your connection and try again.';
@@ -35,7 +52,7 @@ export class Transit {
         url.searchParams.set('data', query);
         const candidate = await this.fetcher(url.href, {
           signal: AbortSignal.timeout(20000),
-          headers: { Accept: 'application/json', 'User-Agent': 'GhostTransit/0.2.1 (+https://github.com/rehanjafar/ghost-transit)' },
+          headers: { Accept: 'application/json', 'User-Agent': 'GhostTransit/0.3.0 (+https://github.com/rehanjafar/ghost-transit)' },
         });
         if (candidate.ok) { response = candidate; break; }
         await candidate.body?.cancel();
@@ -59,7 +76,7 @@ export class Transit {
         const { done, value } = await reader.read();
         if (done) break;
         length += value.byteLength;
-        if (length > 2000000) { await reader.cancel(); throw new Error('Too many stops returned. Try a quieter area.'); }
+        if (length > maxBytes) { await reader.cancel(); throw new Error('Too many stops returned. Try a quieter area.'); }
         chunks.push(value);
       }
     } finally { reader.releaseLock(); }
@@ -68,19 +85,7 @@ export class Transit {
     let data;
     try { data = JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new Error('The bus-stop service returned unreadable data.'); }
     if (!Array.isArray(data.elements) || data.remark) throw new Error('The bus-stop search did not finish. Try again shortly.');
-    const seen = new Set(), stops = [];
-    for (const item of data.elements) {
-      try {
-        if (!['node', 'way', 'relation'].includes(item.type) || !Number.isSafeInteger(item.id)) continue;
-        const tags = item.tags || {};
-        if (tags.highway !== 'bus_stop' && !(tags.public_transport === 'platform' && tags.bus === 'yes')) continue;
-        const point = coordinates({ latitude: item.lat ?? item.center?.lat, longitude: item.lon ?? item.center?.lon });
-        const id = `${item.type}/${item.id}`;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        stops.push({ id, ...point, label: text(tags.name, 'Unnamed bus stop'), reference: text(tags.ref, '', 60), operator: text(tags.operator || tags.network, '', 120) });
-      } catch { /* Ignore malformed individual map features. */ }
-    }
-    return { stops: stops.slice(0, 500), truncated: stops.length > 500, centre: { latitude, longitude }, radiusMeters: 1000 };
+    return data;
   }
+
 }

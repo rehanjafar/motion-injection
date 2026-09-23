@@ -1,5 +1,15 @@
 # Ghost Transit validation
 
+## Version 0.3.0 — September 23, 2026
+
+- Node 24.20.0: 159 tests passed, zero failed or skipped (including the Python bridge wrapper).
+- Apple Silicon installer build, DMG checksum verification, ZIP integrity and packaged-backend/source comparison passed.
+- Automated controller/routing coverage includes scheduled departure, immutable scheduled snapshots, cancellation, overdue/busy/offline/sleep handling, restart review, stop waits and speeds, fixed-location parking/resume, in-flight switching and independent draft/active geometry.
+- Isolated renderer checks passed for schedule/cancel, timing drafts across heartbeats, fixed/route tabs, held-route return and car/walking/both bus modes. Fake phones only; external requests blocked.
+- Live pedestrian check: Toronto Union Station to City Hall, 91 points / ~1,193 metres on the pedestrian service.
+- Live mapped-bus check: TTC 19 Bay northbound to Dupont, 213 points / ~4,321 metres, 22 route stops. One earlier provider request was busy; a later explicit retry succeeded. Availability is not guaranteed.
+- New movement behaviors use automated fake-adapter tests. The previous physical iPhone result below is not a new hardware test of 0.3.0.
+
 ## Version 0.2.1 — September 23, 2026
 
 - Node 24.20.0: 141 tests passed, zero failed or skipped, including the Python bridge wrapper (22 Python tests).

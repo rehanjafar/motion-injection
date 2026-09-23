@@ -19,10 +19,10 @@ const env = { ...process.env, GHOST_RENDERER_TEST_DATA: userData, GHOST_RENDERER
 delete env.ELECTRON_RUN_AS_NODE;
 let application;
 const deadline = setTimeout(() => {
-  console.error('FAIL: isolated renderer session check exceeded 45 seconds.');
+  console.error('FAIL: isolated renderer session check exceeded 90 seconds.');
   application?.process().kill('SIGKILL');
   process.exit(1);
-}, 45_000);
+}, 90_000);
 
 try {
   application = await _electron.launch({ executablePath: electronPath, args: [fixture], cwd: root, env, timeout: 15_000 });
@@ -152,13 +152,39 @@ try {
   await page.locator('#route-play').click();
   await page.waitForFunction(() => document.querySelector('#route-play').textContent === 'Pause route');
   const routeCalls = (await page.evaluate(() => window.ghostFixture.getCalls())).filter(c => c.method !== 'applyLocation');
-  assert.deepEqual(routeCalls.map(c => c.method), ['planRoute', 'startRoute', 'pauseRoute', 'resumeRoute']);
-  assert.equal(routeCalls[1].deviceId, phone.id);
-  assert.equal(routeCalls[1].routeId, 'test-route');
+  assert.deepEqual(routeCalls.map(c => c.method), ['planRoute', 'configureRoute', 'startRoute', 'pauseRoute', 'resumeRoute']);
+  assert.equal(routeCalls[2].deviceId, phone.id);
+  assert.equal(routeCalls[2].routeId, 'test-route');
+  // Tabs are editing surfaces: heartbeats must not force Route back into view.
+  await page.locator('[data-location-mode="fixed"]').click();
+  await page.evaluate(()=>window.ghostFixture.setState({warning:null}));
+  assert.equal(await page.locator('#fixed-actions').isVisible(),true);
+  assert.equal(await page.locator('#coordinate-form').isVisible(),true);
+  await page.locator('#apply-button').click();
+  await page.waitForFunction(()=>document.querySelector('#active-journey-label').textContent.includes('Held'));
+  await page.locator('#journey-toggle').click();
+  await page.waitForFunction(()=>document.querySelector('#active-journey-label').textContent.includes('running'));
+  assert.equal(await page.locator('#fixed-actions').isVisible(),true,'Resuming movement does not hijack the editing tab.');
+  await page.locator('[data-location-mode="route"]').click();
+  await page.locator('[data-stop-wait="0"]').fill('10');
+  await page.locator('[data-stop-speed="0"]').fill('25');
+  await page.evaluate(()=>window.ghostFixture.setState({warning:null}));
+  assert.equal(await page.locator('[data-stop-wait="0"]').inputValue(),'10');
+  assert.equal(await page.locator('[data-stop-speed="0"]').inputValue(),'25');
+  await page.locator('.schedule-card summary').click();
+  await page.locator('#departure-time').fill('2026-12-01T12:30');
+  await page.locator('#schedule-route').click();
+  await page.waitForFunction(()=>!document.querySelector('#schedule-status-card').hidden);
+  const scheduledCalls=await page.evaluate(()=>window.ghostFixture.getCalls());
+  const configuration=scheduledCalls.filter(c=>c.method==='configureRoute').at(-1);
+  assert.equal(configuration.stops[0].dwellSeconds,10);assert.equal(configuration.stops[0].speedKmh,25);
+  await page.locator('#cancel-schedule').click();
+  await page.waitForFunction(()=>document.querySelector('#schedule-status-card').hidden);
+  console.log('PASS: fixed/route tab switching, held route return, timing drafts, schedule and cancellation.');
   const artifacts = path.join(root, 'artifacts'); await mkdir(artifacts, {recursive: true});
   await page.waitForTimeout(1000);
   await page.screenshot({path: path.join(artifacts, 'ghost-route-playback.png')});
-  await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(960, 680));
+  await application.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows()[0].showInactive(),BrowserWindow.getAllWindows()[0].setSize(960, 680)));
   await page.locator('#route-play').scrollIntoViewIfNeeded();
   await page.screenshot({path: path.join(artifacts, 'ghost-route-compact.png')});
   console.log('PASS: route stop selection, planning without device mutation, start/pause/resume, moving dot, and compact controls.');
@@ -241,6 +267,20 @@ try {
   await page.waitForFunction(() => document.querySelector('#speed-status').textContent.includes('20 km/h'));
   const speedCalls = (await page.evaluate(() => window.ghostFixture.getCalls())).filter(c => c.method === 'setRouteSpeed');
   assert.equal(Math.round(speedCalls.at(-1).speedMph * 1.609344), 20);
+  await page.locator('[data-travel-mode="walking"]').click();
+  await page.locator('#plan-route').click();
+  await page.waitForFunction(()=>document.querySelector('#route-summary').textContent.includes('Walking'));
+  await page.locator('[data-travel-mode="bus"]').click();
+  assert.match(await page.locator('#route-provider').textContent(),/Custom bus/);
+  await page.locator('#plan-route').click();
+  await page.waitForFunction(()=>document.querySelector('#route-summary').textContent.includes('Bus'));
+  await page.locator('#bus-source').selectOption('service');
+  await page.locator('#find-bus-services').click();
+  await page.locator('#bus-service').selectOption('19');
+  await page.locator('#plan-route').click();
+  await page.waitForFunction(()=>document.querySelector('#route-stops').textContent.includes('Bus start'));
+  assert.equal(await page.locator('#add-route-stop').isVisible(),false);
+  console.log('PASS: walking/car/bus toggles and both custom and mapped bus modes.');
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 940));
   await page.locator('.transit-card').evaluate(el => el.scrollIntoView({block: 'start'}));
   await page.locator('#toast-close').click();

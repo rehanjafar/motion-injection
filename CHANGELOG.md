@@ -1,3 +1,11 @@
+# Ghost Transit 0.3.0
+
+- Schedule a route for a chosen date/time with cancellation, restart review and explicit handling of missed departures.
+- Set waits and departure speeds at individual stops, with live mid-route speed changes and remaining-time updates.
+- Add car, pedestrian and bus travel modes; choose custom bus stops or a mapped service direction.
+- Keep route drafts editable during playback and preserve a held route when applying a fixed location.
+- Add regression coverage for scheduling, sleep/disconnect, in-flight switching, timing, route isolation and travel modes.
+
 # Ghost Transit 0.2.1
 
 - Ship an Apple Silicon Mac app with bundled iPhone and Android runtimes.

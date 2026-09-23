@@ -45,3 +45,12 @@ https://github.com/Project-OSRM/osrm-backend/wiki/Demo-server
 ## Ghost Transit additions
 
 Ghost Transit is an independent derivative of Ghost by Blueturboguy07 and contributors, based on commit 5d8d65a43bd243590210c4a6be1ce30ba7bb3d7d. Original notices and GPL-3.0-or-later terms are preserved. Bus-stop information is OpenStreetMap data (© OpenStreetMap contributors, ODbL), queried through the public Overpass API at https://maps.mail.ru/osm/tools/overpass/api/interpreter, with https://overpass-api.de/api/interpreter as fallback. See https://www.openstreetmap.org/copyright. Service availability and map completeness are not guaranteed. No new third-party runtime package was added for these features.
+
+
+Walking routing uses FOSSGIS's pedestrian OSRM service at
+https://routing.openstreetmap.de/routed-foot, on explicit planning requests.
+Its usage policy requires attribution, an identifying User-Agent, and at most one
+request per second: https://routing.openstreetmap.de/about.html.
+Mapped bus services use OpenStreetMap PTv2 route relations from the existing
+Overpass providers. Service paths and mapped stops are ODbL data, not live transit
+or timetable data. No new runtime dependency is added in 0.3.0.
