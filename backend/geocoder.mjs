@@ -1,5 +1,33 @@
 import { coordinates, geocoderUrl } from './validation.mjs';
 
+const maxResponseBytes = 2_000_000;
+
+async function readSearchResponse(response) {
+  if (!response.body) throw new Error('Search returned an unreadable response.');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let content = '', length = 0;
+  try {
+    while (true) {
+      const chunk = await reader.read().catch(() => { throw new Error('Search was interrupted. Try again.'); });
+      if (chunk.done) break;
+      length += chunk.value.byteLength;
+      if (length > maxResponseBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error('Search response was too large.');
+      }
+      content += decoder.decode(chunk.value, { stream: true });
+    }
+    return JSON.parse(content + decoder.decode());
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new Error('Search returned an unreadable response.');
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+
 export class Geocoder {
   constructor({ fetchImpl = fetch, endpoint = 'https://photon.komoot.io/api/', intervalMs = 1100 } = {}) {
     this.fetch = fetchImpl; this.endpoint = geocoderUrl(endpoint); this.interval = intervalMs;
@@ -12,7 +40,7 @@ export class Geocoder {
     const key = `${this.endpoint}|${query.toLocaleLowerCase()}`;
     const cached = this.cache.get(key);
     if (cached && Date.now() - cached.at < 86400000) return structuredClone(cached.results);
-    if (this.inflight.has(key)) return this.inflight.get(key);
+    if (this.inflight.has(key)) return structuredClone(await this.inflight.get(key));
     if (this.inflight.size >= 3) throw new Error('Please wait for the current search to finish.');
     const endpoint = this.endpoint;
     const job = this.queue.catch(() => {}).then(async () => {
@@ -28,12 +56,12 @@ export class Geocoder {
           signal: AbortSignal.timeout(12000)
         });
       } catch { throw new Error('Place search is unavailable. Check your connection, or choose a pin on the map.'); }
-      if (!response.ok) throw new Error(response.status === 429 ? 'Search is busy. Wait a moment and try again.' : `Place search returned ${response.status}. You can still use map pins or coordinates.`);
-      const content = await response.text();
-      if (content.length > 2_000_000) throw new Error('Search response was too large.');
-      let data;
-      try { data = JSON.parse(content); } catch { throw new Error('Search returned an unreadable response.'); }
-      if (!Array.isArray(data.features)) throw new Error('Use a Photon-compatible search endpoint.');
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error(response.status === 429 ? 'Search is busy. Wait a moment and try again.' : `Place search returned ${response.status}. You can still use map pins or coordinates.`);
+      }
+      const data = await readSearchResponse(response);
+      if (!Array.isArray(data?.features)) throw new Error('Use a Photon-compatible search endpoint.');
       const results = data.features.slice(0, 6).flatMap((feature, index) => {
         try {
           const [longitude, latitude] = feature.geometry.coordinates;
