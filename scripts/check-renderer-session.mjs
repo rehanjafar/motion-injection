@@ -1,4 +1,5 @@
 import { _electron } from 'playwright';
+import packageInfo from '../package.json' with { type: 'json' };
 import electronPath from 'electron';
 import assert from 'node:assert/strict';
 import { access, mkdtemp, realpath, rm, mkdir } from 'node:fs/promises';
@@ -28,6 +29,15 @@ try {
   application = await _electron.launch({ executablePath: electronPath, args: [fixture], cwd: root, env, timeout: 15_000 });
   page = await application.firstWindow();
   page.setDefaultTimeout(5000);
+  await page.bringToFront();
+  const frames = await page.evaluate(async () => {
+    let count = 0;
+    const tick = () => { if (++count < 3) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    return count;
+  });
+  assert.equal(frames, 3, 'The test display must produce animation frames for click stability checks.');
   const rendererErrors = [];
   page.on('pageerror', error => rendererErrors.push(error.message));
   await page.waitForFunction(() => document.querySelector('#apply-button')?.textContent.includes('Update location'));
@@ -83,6 +93,7 @@ try {
 
   // Settings drafts must survive the same event stream without losing focus.
   await page.locator('#settings-button').click();
+  assert.equal(await page.locator('.settings-footer').textContent(), `Ghost Transit ${packageInfo.version} · Free and open source`);
   await page.locator('#provider-url').fill('https://example.invalid/unfinished-draft');
   await page.evaluate(async () => {
     const current = await window.ghost.getState();

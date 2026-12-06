@@ -7,6 +7,10 @@ if (!process.env.GHOST_RENDERER_TEST_DATA || !process.env.GHOST_RENDERER_DIST) {
   throw new Error('Run this fixture through npm run test:renderer-session.');
 }
 app.setPath('userData', process.env.GHOST_RENDERER_TEST_DATA);
+// Hosted displays have no reliable GPU or foreground application activation.
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-background-networking');
 
 app.whenReady().then(async () => {
@@ -37,6 +41,8 @@ app.whenReady().then(async () => {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   await window.loadFile(path.join(process.env.GHOST_RENDERER_DIST, 'index.html'));
+  window.show();
+  window.focus();
 }).catch(error => {
   console.error(error);
   app.exit(1);
