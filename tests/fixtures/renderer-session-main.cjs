@@ -24,7 +24,8 @@ app.whenReady().then(async () => {
     title: 'Ghost renderer fixture — no phone connection',
     width: 1440,
     height: 940,
-    show: false,
+    // Playwright needs a rendered native window for actionability checks on macOS CI.
+    show: true,
     webPreferences: {
       preload: path.join(__dirname, 'renderer-session-preload.cjs'),
       contextIsolation: true,
