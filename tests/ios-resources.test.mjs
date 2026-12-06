@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -24,13 +24,12 @@ test('native resource architecture inspection distinguishes Mac CPUs, universal 
   assert.equal(supportsArchitecture(Buffer.from('empty'), 'win32', 'x64'), false);
 });
 
-test('official Windows x86 ADB is allowed on x64 without weakening the iOS sidecar check', () => {
+test('Windows x86 ADB headers are allowed on x64 without weakening the iOS sidecar check', () => {
   const fixture = Buffer.alloc(128);
   fixture.write('MZ'); fixture.writeUInt32LE(80, 60);
   fixture.write('PE\0\0', 80); fixture.writeUInt16LE(0x014c, 84);
-  const adb = process.platform === 'win32'
-    ? readFileSync(path.join(process.cwd(), 'resources/adb/win32-x64/adb.exe'))
-    : fixture;
+  // The header policy must run on a clean checkout without downloaded runtimes.
+  const adb = fixture;
   assert.equal(supportsArchitecture(adb, 'win32', 'x64'), false);
   assert.equal(supportsArchitecture(adb, 'win32', 'x64', { allowWindowsX86: true }), true);
 });

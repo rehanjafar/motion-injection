@@ -7,7 +7,7 @@ const results = await Promise.allSettled([
   new Transit().nearby({latitude:43.6532, longitude:-79.3832}),
   new Geocoder().search('Toronto Union Station'),
   new Router().plan([{latitude:43.6453,longitude:-79.3806},{latitude:43.6532,longitude:-79.3832}]),
-  fetch('https://tile.openstreetmap.org/14/4579/5973.png', {headers: {'User-Agent':'GhostTransit/0.3.0 (+https://github.com/rehanjafar/ghost-transit)'}, signal:AbortSignal.timeout(20000)}).then(async r => {assert.ok(r.ok, `Map tile HTTP ${r.status}`); assert.match(r.headers.get('content-type'), /image\/png/); return (await r.arrayBuffer()).byteLength;}),
+  fetch('https://tile.openstreetmap.org/14/4579/5973.png', {headers: {'User-Agent':'GhostTransit/0.3.1 (+https://github.com/rehanjafar/motion-injection)'}, signal:AbortSignal.timeout(20000)}).then(async r => {assert.ok(r.ok, `Map tile HTTP ${r.status}`); assert.match(r.headers.get('content-type'), /image\/png/); return (await r.arrayBuffer()).byteLength;}),
 ]);
 for (let index=0; index<results.length; index++) {
   const r=results[index]; assert.equal(r.status, 'fulfilled', String(r.reason));

@@ -2,7 +2,7 @@
 
 A desktop app for simulating a connected phone’s location, following routes at adjustable speeds, finding nearby bus stops, and scheduling movement.
 
-**[Download for Apple Silicon Mac](https://github.com/rehanjafar/ghost-transit/releases/tag/v0.3.1)** · [Release history](https://github.com/rehanjafar/ghost-transit/releases) · [Validation results](docs/transit-validation.md) · [Report a problem](https://github.com/rehanjafar/ghost-transit/issues)
+**[Download for Apple Silicon Mac](https://github.com/rehanjafar/motion-injection/releases/tag/v0.3.1)** · [Release history](https://github.com/rehanjafar/motion-injection/releases) · [Validation results](docs/transit-validation.md) · [Report a problem](https://github.com/rehanjafar/motion-injection/issues)
 
 Ghost Transit runs on the computer. The iPhone does not run this desktop app independently. USB movement requires the cable; Wi-Fi movement requires a working connection to the Mac. The Mac must remain awake and the app open.
 
@@ -255,8 +255,8 @@ Android preparation installs Appium Settings. Restore ends simulation but does n
 Use a matching native host for the target architecture, Node.js 24 and npm. Building the iPhone sidecar also needs compatible Python (3.12/3.13 used by the build workflow) and native build tools. A binary installer already bundles these dependencies.
 
 ```sh
-git clone https://github.com/rehanjafar/ghost-transit.git
-cd ghost-transit
+git clone https://github.com/rehanjafar/motion-injection.git
+cd motion-injection
 npm ci
 npm test
 npm run build
@@ -294,7 +294,9 @@ npm run test:mac-signature
 
 Installer output is in `release/`. The source uses ad-hoc signing for local Mac builds. Keep hardened runtime enabled with the documented Electron entitlements. For trusted distribution, configure your own Developer ID signing and Apple notarization rather than treating ad-hoc signing as publisher verification. See [electron-builder’s signing documentation](https://www.electron.build/v26/docs/features/code-signing/code-signing-mac/).
 
-The native build workflow is an inactive template at [docs/native-build-workflow.yml](docs/native-build-workflow.yml). Installing it under `.github/workflows/` requires a GitHub credential with workflow permission. Automated GitHub builds are not currently enabled.
+[Desktop checks](.github/workflows/checks.yml) runs tests and renderer builds on Linux, macOS and Windows, Python bridge protocol tests on Linux, and the isolated Electron interface check on Linux under Xvfb. See the [maintenance map](docs/architecture.md) for code boundaries and departure invariants.
+
+The native installer workflow remains an inactive template at [docs/native-build-workflow.yml](docs/native-build-workflow.yml). Packaging needs prepared phone runtimes on the matching native host; the routine checks do not create or publish installers.
 
 ## Validation and limitations
 

@@ -4,6 +4,7 @@ import { place, text, geocoderUrl } from './validation.mjs';
 import { Router, measurePath, pointAlong, validateSpeed, speedToMps, routeStop } from './routing.mjs';
 
 import { advanceJourney, remainingTime } from './journey.mjs';
+import { DepartureScheduler } from './departure-scheduler.mjs';
 
 const REPLACEABLE_SESSION_STATUSES = new Set(['unknown', 'waiting', 'error']);
 const USABLE_REPLACEMENT_STATES = new Set(['ready', 'setup-required']);
@@ -23,7 +24,14 @@ export class Controller extends EventEmitter {
     this.deviceMisses = new Map();
     this.router = router; this.clock = clock;
     this.plannedRoute = null; this.routePath = null; this.activePlan = null; this.planRevision = 0;
-    this.state.schedule = null; this.departureTimer = null;
+    this.state.schedule = null;
+    this.departures = new DepartureScheduler({
+      state: this.state, now: this.now,
+      persist: () => this.persist(), notify: () => this.notify(),
+      device: id => this.device(id),
+      startRoute: (plan, deviceId, schedule) => this.startPlannedRoute(plan, deviceId, schedule),
+      isClosing: () => this.closing, isSuspended: () => this.suspended,
+    });
     this.state.route = null; this.routeTimer = null; this.routeUpdate = null;
   }
   async init() {
@@ -520,39 +528,15 @@ export class Controller extends EventEmitter {
   }
   async cancelSchedule() {
     if(this.state.schedule?.status==='starting' && this.state.busy) throw new Error('The scheduled route is starting. Wait for it, then Pause or Restore.');
-    clearTimeout(this.departureTimer);this.departureTimer=null;
+    this.departures.clear();
     const previous=this.state.schedule;this.state.schedule=null;
     try {await this.persist();} catch(error) {this.state.schedule=previous;if(previous?.status==='armed')this.armDepartureTimer();throw error;}
     this.notify();return this.snapshot();
   }
-  async reviewSchedule(message) {
-    clearTimeout(this.departureTimer);this.departureTimer=null;
-    if(this.state.schedule) {this.state.schedule.status='needs-review';this.state.schedule.message=message;await this.persist();this.notify();}
-  }
-  armDepartureTimer() {
-    clearTimeout(this.departureTimer);
-    if(this.closing || this.state.schedule?.status!=='armed')return;
-    this.departureTimer=setTimeout(() => {this.departureTimer=null;this.checkDeparture().catch(error => {this.state.warning=error.message;this.notify();});},1000);
-    this.departureTimer.unref?.();
-  }
-  async checkDeparture() {
-    const scheduled=this.state.schedule;
-    if(!scheduled || scheduled.status!=='armed' || this.closing)return;
-    const late=this.now()-Date.parse(scheduled.startAt);
-    if(late<0) {this.armDepartureTimer();return;}
-    if(late>60000 || this.suspended || this.state.busy || (this.state.session && this.state.session.deviceId!==scheduled.deviceId)) {
-      await this.reviewSchedule('Departure missed or the phone is busy. Review and schedule again.');return;
-    }
-    try {
-      const device=this.device(scheduled.deviceId);
-      if(device.state!=='ready')throw new Error('The scheduled phone is not ready.');
-      scheduled.status='starting';await this.persist();
-      // Cancellation while the journal was being written must win.
-      if(this.state.schedule!==scheduled || this.suspended || this.closing)return;
-      await this.startPlannedRoute(scheduled.plan,scheduled.deviceId,scheduled);
-      if(this.state.schedule===scheduled) {scheduled.status='started';scheduled.message='Scheduled route started.';await this.persist();this.notify();}
-    } catch(error) {if(this.state.schedule===scheduled)await this.reviewSchedule(`Could not start: ${error.message}`);}
-  }
+  get departureTimer() { return this.departures.timer; }
+  reviewSchedule(message) { return this.departures.review(message); }
+  armDepartureTimer() { this.departures.arm(); }
+  checkDeparture() { return this.departures.check(); }
   pauseRouteMotion(message = 'Paused. Your phone holds the last route location.') {
     clearTimeout(this.routeTimer); this.routeTimer = null;
     if (this.state.route && ['running', 'starting'].includes(this.state.route.status)) {
@@ -675,7 +659,7 @@ export class Controller extends EventEmitter {
   }
   async dispose(options) {
     this.closing = true; this.resumeSessionId = null;
-    clearTimeout(this.departureTimer);this.departureTimer=null;
+    this.departures.clear();
     this.pauseRouteMotion();
     if (this.routeUpdate) await this.routeUpdate.catch(() => {});
     if (this.scanning) await this.scanning.catch(() => {});
