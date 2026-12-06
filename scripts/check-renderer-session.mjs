@@ -17,7 +17,7 @@ await access(path.join(dist, 'index.html')).catch(() => {
 const userData = await mkdtemp(path.join(tmpdir(), 'ghost-renderer-session-'));
 const env = { ...process.env, GHOST_RENDERER_TEST_DATA: userData, GHOST_RENDERER_DIST: dist };
 delete env.ELECTRON_RUN_AS_NODE;
-let application;
+let application, page;
 const deadline = setTimeout(() => {
   console.error('FAIL: isolated renderer session check exceeded 90 seconds.');
   application?.process().kill('SIGKILL');
@@ -26,7 +26,7 @@ const deadline = setTimeout(() => {
 
 try {
   application = await _electron.launch({ executablePath: electronPath, args: [fixture], cwd: root, env, timeout: 15_000 });
-  const page = await application.firstWindow();
+  page = await application.firstWindow();
   page.setDefaultTimeout(5000);
   const rendererErrors = [];
   page.on('pageerror', error => rendererErrors.push(error.message));
@@ -295,6 +295,25 @@ try {
 
   console.log(`PASS: 10 heartbeats over ${elapsedMs} ms; active Update color/control, device, pending pin and focus preserved; waiting → reconnecting → active; only explicit Update applied the new target.`);
   console.log(`Isolation: no device adapters loaded; ${blockedRequests} external requests blocked; temporary settings only.`);
+} catch (error) {
+  // Only synthetic fixture data can appear here; no production profile is loaded.
+  const artifacts = path.join(root, 'artifacts');
+  await mkdir(artifacts, {recursive: true});
+  if (page && !page.isClosed()) {
+    console.error('Renderer state at failure:', await page.evaluate(() => ({
+      viewport: {width: innerWidth, height: innerHeight},
+      visibility: document.visibilityState,
+      dialogs: [...document.querySelectorAll('dialog[open]')].map(el => el.id),
+      coordinateButton: (() => {
+        const el = document.querySelector('.coordinate-submit');
+        if (!el) return null;
+        const rect = el.getBoundingClientRect();
+        return {disabled: el.disabled, rect: rect.toJSON(), display: getComputedStyle(el).display};
+      })(),
+    })).catch(() => 'unavailable'));
+    await page.screenshot({path: path.join(artifacts, 'renderer-failure.png'), timeout: 5000}).catch(() => {});
+  }
+  throw error;
 } finally {
   if (application) await application.close().catch(() => application.process().kill('SIGKILL'));
   clearTimeout(deadline);

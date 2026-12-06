@@ -294,7 +294,7 @@ npm run test:mac-signature
 
 Installer output is in `release/`. The source uses ad-hoc signing for local Mac builds. Keep hardened runtime enabled with the documented Electron entitlements. For trusted distribution, configure your own Developer ID signing and Apple notarization rather than treating ad-hoc signing as publisher verification. See [electron-builder’s signing documentation](https://www.electron.build/v26/docs/features/code-signing/code-signing-mac/).
 
-[Desktop checks](.github/workflows/checks.yml) runs tests and renderer builds on Linux, macOS and Windows, Python bridge protocol tests on Linux, and the isolated Electron interface check on macOS. See the [maintenance map](docs/architecture.md) for code boundaries and departure invariants.
+[Desktop checks](.github/workflows/checks.yml) runs tests and renderer builds on Linux, macOS and Windows, Python bridge protocol tests on Linux, and the isolated Electron interface check on Linux under Xvfb. See the [maintenance map](docs/architecture.md) for code boundaries and departure invariants.
 
 The native installer workflow remains an inactive template at [docs/native-build-workflow.yml](docs/native-build-workflow.yml). Packaging needs prepared phone runtimes on the matching native host; the routine checks do not create or publish installers.
 

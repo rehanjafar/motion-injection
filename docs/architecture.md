@@ -29,6 +29,6 @@ The existing routing and controller tests exercise these boundaries using fake a
 
 ## Checks
 
-[Desktop checks](../.github/workflows/checks.yml) runs the Node tests and renderer build on Linux, macOS and Windows, the Python bridge protocol tests on Linux, and the isolated Electron interface check on macOS. The fast checks skip downloading Electron because they do not launch it; the interface job installs its executable normally.
+[Desktop checks](../.github/workflows/checks.yml) runs the Node tests and renderer build on Linux, macOS and Windows, the Python bridge protocol tests on Linux, and the isolated Electron interface check on Linux under Xvfb. The fast checks skip downloading Electron because they do not launch it; the interface job installs its executable normally.
 
 The [native installer workflow](native-build-workflow.yml) remains an inactive template. Packaging also needs prepared phone runtimes on the matching native OS/architecture. Ordinary checks do not sign, publish or validate installers.
